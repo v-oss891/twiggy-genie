@@ -1,0 +1,138 @@
+/** A small streaming client for any OpenAI-compatible chat API, with fallback between models. */
+
+export interface ToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+  /** Gemini puts its thought signature here and needs it sent back unchanged. */
+  extra_content?: unknown;
+}
+export type ChatMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: ToolCall[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export interface ToolSpec {
+  type: "function";
+  function: { name: string; description?: string; parameters: unknown };
+}
+export interface Completion {
+  content: string;
+  toolCalls: ToolCall[];
+  usage: { input: number; output: number };
+  model: string;
+}
+
+interface Target {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+function targets(): Target[] {
+  return ["LLM", "LLM2"].flatMap((prefix) => {
+    const baseUrl = process.env[`${prefix}_BASE_URL`]?.replace(/\/$/, "");
+    const apiKey = process.env[`${prefix}_API_KEY`];
+    const models = (process.env[`${prefix}_MODELS`] ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+    return baseUrl && apiKey ? models.map((model) => ({ baseUrl, apiKey, model })) : [];
+  });
+}
+
+export class LlmUnavailable extends Error {}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const RETRY_WAITS = (process.env.LLM_RETRY_WAITS ?? "0,3000").split(",").map(Number);
+
+/** Tries each model in turn, then waits and tries them all again. */
+export async function complete(messages: ChatMessage[], tools: ToolSpec[], onText: (text: string) => void): Promise<Completion> {
+  const list = targets();
+  if (!list.length) throw new LlmUnavailable("No model is configured. Set LLM_BASE_URL, LLM_API_KEY and LLM_MODELS.");
+  let lastError = "";
+  for (const wait of RETRY_WAITS) {
+    if (wait) await sleep(wait);
+    for (const target of list) {
+      const response = await request(target, messages, tools).catch((error) => String(error));
+      if (typeof response !== "string" && response.ok) return readStream(response, target.model, onText);
+      lastError = typeof response === "string" ? response : `${response.status} ${(await response.text()).slice(0, 300)}`;
+      console.warn(`Model ${target.model} failed: ${lastError}`);
+    }
+  }
+  throw new LlmUnavailable(lastError);
+}
+
+function request(target: Target, messages: ChatMessage[], tools: ToolSpec[]) {
+  const isGemini = target.baseUrl.includes("googleapis.com");
+  return fetch(`${target.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${target.apiKey}` },
+    body: JSON.stringify({
+      model: target.model,
+      messages: messages.map((m) => adaptSignatures(m, isGemini)),
+      tools,
+      stream: true,
+      stream_options: { include_usage: true },
+      ...(isGemini && { reasoning_effort: "low" }),
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+}
+
+/**
+ * Gemini 3 rejects a tool call without a thought signature, and other providers reject the extra field.
+ * A conversation can move between them after a fallback, so the history is adapted on each request.
+ */
+function adaptSignatures(message: ChatMessage, isGemini: boolean): ChatMessage {
+  if (message.role !== "assistant" || !message.tool_calls) return message;
+  return {
+    ...message,
+    tool_calls: message.tool_calls.map(({ extra_content, ...call }, index) => {
+      if (!isGemini) return call;
+      // This value is Google's documented placeholder for calls that came from another model.
+      const placeholder = index === 0 ? { google: { thought_signature: "skip_thought_signature_validator" } } : undefined;
+      const signature = extra_content ?? placeholder;
+      return signature ? { ...call, extra_content: signature } : call;
+    }),
+  };
+}
+
+async function readStream(response: Response, model: string, onText: (text: string) => void): Promise<Completion> {
+  const result: Completion = { content: "", toolCalls: [], usage: { input: 0, output: 0 }, model };
+  const byIndex = new Map<number, ToolCall>();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const handle = (line: string) => {
+    if (!line.startsWith("data:")) return;
+    const data = line.slice(5).trim();
+    if (!data || data === "[DONE]") return;
+    const chunk = JSON.parse(data);
+    if (chunk.usage) result.usage = { input: chunk.usage.prompt_tokens ?? 0, output: chunk.usage.completion_tokens ?? 0 };
+    const delta = chunk.choices?.[0]?.delta;
+    if (delta?.content) {
+      result.content += delta.content;
+      onText(delta.content);
+    }
+    for (const part of delta?.tool_calls ?? []) {
+      const index = part.index ?? 0;
+      let call = byIndex.get(index);
+      // Some providers send several calls with the same index, so a new id also starts a new call.
+      if (!call || (part.id && part.id !== call.id)) {
+        call = { id: part.id || `call_${crypto.randomUUID()}`, type: "function", function: { name: "", arguments: "" } };
+        byIndex.set(index, call);
+        result.toolCalls.push(call);
+      }
+      if (part.function?.name) call.function.name = part.function.name;
+      if (part.function?.arguments) call.function.arguments += part.function.arguments;
+      if (part.extra_content) call.extra_content = part.extra_content;
+    }
+  };
+
+  for await (const bytes of response.body as unknown as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(bytes, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop()!;
+    lines.forEach(handle);
+  }
+  handle(buffer);
+  return result;
+}
