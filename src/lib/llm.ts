@@ -21,6 +21,8 @@ export interface Completion {
   toolCalls: ToolCall[];
   usage: { input: number; output: number };
   model: string;
+  /** Time spent waiting for rate limits, so evals can report it apart from real latency. */
+  waitedMs: number;
 }
 
 interface Target {
@@ -41,18 +43,20 @@ function targets(): Target[] {
 export class LlmUnavailable extends Error {}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const RETRY_WAITS = (process.env.LLM_RETRY_WAITS ?? "0,3000").split(",").map(Number);
 
 /** Tries each model in turn, then waits and tries them all again. */
 export async function complete(messages: ChatMessage[], tools: ToolSpec[], onText: (text: string) => void): Promise<Completion> {
   const list = targets();
   if (!list.length) throw new LlmUnavailable("No model is configured. Set LLM_BASE_URL, LLM_API_KEY and LLM_MODELS.");
+  const waits = (process.env.LLM_RETRY_WAITS ?? "0,3000").split(",").map(Number);
   let lastError = "";
-  for (const wait of RETRY_WAITS) {
+  let waitedMs = 0;
+  for (const wait of waits) {
     if (wait) await sleep(wait);
+    waitedMs += wait;
     for (const target of list) {
       const response = await request(target, messages, tools).catch((error) => String(error));
-      if (typeof response !== "string" && response.ok) return readStream(response, target.model, onText);
+      if (typeof response !== "string" && response.ok) return { ...(await readStream(response, target.model, onText)), waitedMs };
       lastError = typeof response === "string" ? response : `${response.status} ${(await response.text()).slice(0, 300)}`;
       console.warn(`Model ${target.model} failed: ${lastError}`);
     }
@@ -95,8 +99,8 @@ function adaptSignatures(message: ChatMessage, isGemini: boolean): ChatMessage {
   };
 }
 
-async function readStream(response: Response, model: string, onText: (text: string) => void): Promise<Completion> {
-  const result: Completion = { content: "", toolCalls: [], usage: { input: 0, output: 0 }, model };
+async function readStream(response: Response, model: string, onText: (text: string) => void) {
+  const result: Omit<Completion, "waitedMs"> = { content: "", toolCalls: [], usage: { input: 0, output: 0 }, model };
   const byIndex = new Map<number, ToolCall>();
   const decoder = new TextDecoder();
   let buffer = "";

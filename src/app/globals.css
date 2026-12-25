@@ -71,7 +71,7 @@ header button { border-color: #a87800; padding: 0 12px; }
 .tool i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #3f8f3a; }
 .tool.failed i { background: var(--chilli); }
 .tool.running i { background: var(--turmeric); }
-.tool small { white-space: nowrap; }
+.tool small { white-space: nowrap; flex: none; }
 pre { overflow: auto; max-height: 300px; margin: 6px 0; padding: 12px; font-size: 13px; background: var(--panel); border-radius: 10px; }
 code { overflow-wrap: anywhere; }
 

@@ -20,6 +20,7 @@ export interface TurnStats {
   toolCalls: number;
   inputTokens: number;
   outputTokens: number;
+  waitedMs: number;
   model: string;
 }
 
@@ -46,6 +47,7 @@ Ordering:
 3. Put your pick in the cart, then call preview_order. If the user gave a limit, pass it as max_total.
 4. Show the items, total, address and ETA in a short message and ask for a yes. Then stop.
 5. Call place_order only when the user's latest message is a clear yes to that preview. If it asks for a second confirmation, explain why and wait for another yes.
+- If the cart already holds items and the user starts a new, unrelated request, ask whether to keep or replace them.
 - Edits: "make it two" is update_cart_item. For a swap, find the new dish first in the same restaurant with get_menu, add it, then set the old one to 0. Preview again after any change.
 - If the user wants something their profile blocks, say which allergen or diet rule it breaks and offer a safe alternative you have looked up. Do not add the alternative until they agree.
 - "My usual" means get_usuals.
@@ -107,7 +109,7 @@ export async function runTurn(input: { userId: string; conversationId?: string; 
   const fresh: ChatMessage[] = [{ role: "user", content: text }];
 
   const client = await connectTools(userId);
-  const stats: TurnStats = { toolCalls: 0, inputTokens: 0, outputTokens: 0, model: "" };
+  const stats: TurnStats = { toolCalls: 0, inputTokens: 0, outputTokens: 0, waitedMs: 0, model: "" };
   try {
     const { tools } = await client.listTools();
     const specs: ToolSpec[] = tools.map((t) => {
@@ -120,6 +122,7 @@ export async function runTurn(input: { userId: string; conversationId?: string; 
       const reply = await complete(messages, lastStep ? [] : specs, (t) => emit({ type: "text", text: t }));
       stats.inputTokens += reply.usage.input;
       stats.outputTokens += reply.usage.output;
+      stats.waitedMs += reply.waitedMs;
       stats.model = reply.model;
       const assistant: ChatMessage = { role: "assistant", content: reply.content || null, ...(reply.toolCalls.length && { tool_calls: reply.toolCalls }) };
       messages.push(assistant);

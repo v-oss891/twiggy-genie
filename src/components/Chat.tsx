@@ -32,7 +32,8 @@ export function Chat({ name, request, onCartChange, onProfileChange, onBusy }: {
   const voice = useVoice((text) => send(text));
 
   useEffect(() => setIdeas(suggestions()), []); // after mount, so server and browser clocks cannot disagree
-  useEffect(() => bottom.current?.scrollIntoView({ block: "end" }), [items]);
+  // Braces matter: newer browsers return a promise here, and React would treat it as a cleanup function.
+  useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [items]);
   useEffect(() => { if (request) send(request.text); }, [request]);
   useEffect(() => () => streams.current.forEach((s) => s.close()), []);
 
