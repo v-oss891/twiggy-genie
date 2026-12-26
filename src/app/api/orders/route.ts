@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { currentUser, readBody, route } from "@/lib/http";
-import { getUsuals, placeOrder } from "@/lib/orders";
+import { listOrders, placeOrder } from "@/lib/orders";
 
-export const GET = route(async (request) => ({ usuals: await getUsuals((await currentUser(request)).id) }));
+export const GET = route(async (request) => ({ orders: await listOrders((await currentUser(request)).id) }));
 
 /** The same rule as the MCP tool: no order without a confirmation id from a preview. */
 export const POST = route(async (request) => {

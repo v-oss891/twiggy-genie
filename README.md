@@ -91,7 +91,7 @@ Run `npm run db:setup` while the dev server is stopped, since the embedded datab
 ```bash
 npm test                              # unit, commerce, agent and MCP tests
 npm run typecheck
-node --env-file=.env.local --import tsx evals/run.ts    # evals with the real model
+npm run evals -- <live app>            # evals against a running app, http://localhost:3000 by default
 ```
 
 ## Deploy to Vercel
@@ -123,7 +123,7 @@ Known limits: no OAuth, so assistants that only accept OAuth connectors cannot c
 
 ## Evals
 
-`evals/run.ts` runs the 40 contest intents and 4 of our own multi-turn cases with the real model and tools. Grading is plain code that reads the database and the tool calls.
+`evals/run.ts` runs the 40 contest intents and 4 of our own multi-turn cases against a running app, with the real model and tools. Grading is plain code that reads the cart, the orders and the tool calls.
 
 <!-- evals:start -->
 Not run yet.

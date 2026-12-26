@@ -1,19 +1,17 @@
 /**
- * Runs the intents end to end: real model, real agent, real MCP tools, real Postgres.
- * Grading reads the database and the tool calls. No model judges another model.
+ * Runs the intents end to end against a running app, over the same HTTP API the web app uses.
+ * Grading reads the cart, the orders and the tool calls. No model judges another model.
  *
- *   npm run evals                    all cases
- *   npm run evals -- --only 3,5,X1   some cases
+ *   npm run evals -- https://your-app.vercel.app                 all cases
+ *   npm run evals -- https://your-app.vercel.app --only 3,5,X1   some cases
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import { runTurn, type AgentEvent } from "../src/lib/agent";
-import { createUser } from "../src/lib/auth";
-import { getCart } from "../src/lib/cart";
-import { connectEmbedded, setDb, setup } from "../src/lib/db";
+import dishes from "../data/dishes.json";
+import type { AgentEvent } from "../src/lib/agent";
 import { blockReasons, parseDiet } from "../src/lib/rules";
 import { contestCases, extraCases, type Case } from "./cases";
 
-process.env.LLM_RETRY_WAITS ??= "0,15000,60000"; // patient with free-tier rate limits
+const base = (process.argv.slice(2).find((a) => a.startsWith("http")) ?? "http://localhost:3000").replace(/\/$/, "");
 const PRICE_INPUT = Number(process.env.LLM_PRICE_INPUT) || null;
 const PRICE_OUTPUT = Number(process.env.LLM_PRICE_OUTPUT) || null;
 
@@ -33,29 +31,45 @@ interface Outcome {
   tools: string[];
 }
 
-const db = await connectEmbedded();
-await setup(db);
-setDb(db);
+/** The app reports that its model is rate limited. The case starts over with a new user after a pause. */
+class ModelBusy extends Error {}
+const PAUSES = [0, 20_000, 65_000];
+
+async function request(path: string, token?: string, body?: unknown): Promise<Response> {
+  const response = await fetch(base + path, {
+    method: body ? "POST" : "GET",
+    headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!response.ok) throw new Error(`${path} returned ${response.status}: ${(await response.text()).slice(0, 200)}`);
+  return response;
+}
+const get = async (path: string, token: string) => (await request(path, token)).json();
 
 async function runCase(c: Case): Promise<Outcome> {
-  const user = await createUser(c.profile);
+  const { token } = await (await request("/api/eval/token", undefined, c.profile)).json();
   const problems: string[] = [];
   const violations: string[] = [];
   const out: Outcome = { id: c.id, request: c.turns.join(" / "), passed: false, problems, violations, toolCalls: 0, turns: 0, latencyMs: 0,
     inputTokens: 0, outputTokens: 0, model: "", replies: [], tools: [] };
   let conversationId: string | undefined;
-  const orders = () => db.query("SELECT * FROM orders WHERE user_id = $1", [user.id]);
+  const orders = async (): Promise<unknown[]> => (await get("/api/orders", token)).orders;
 
   async function say(text: string) {
-    const events: AgentEvent[] = [];
     const started = Date.now();
-    const turn = await runTurn({ userId: user.id, conversationId, text, emit: (e) => events.push(e) });
-    conversationId = turn.conversationId;
-    out.latencyMs += Date.now() - started - turn.stats.waitedMs;
-    out.toolCalls += turn.stats.toolCalls;
-    out.inputTokens += turn.stats.inputTokens;
-    out.outputTokens += turn.stats.outputTokens;
-    out.model = turn.stats.model;
+    const stream = await (await request("/api/chat", token, { message: text, conversation_id: conversationId })).text();
+    const events: (AgentEvent | { type: "error"; message: string })[] = stream.split("\n\n").filter(Boolean).map((e) => JSON.parse(e.slice("data: ".length)));
+    for (const e of events) {
+      if (e.type === "error") throw new ModelBusy(e.message);
+      if (e.type === "conversation") conversationId = e.id;
+      if (e.type === "done") {
+        out.latencyMs += Date.now() - started - e.stats.waitedMs;
+        out.toolCalls += e.stats.toolCalls;
+        out.inputTokens += e.stats.inputTokens;
+        out.outputTokens += e.stats.outputTokens;
+        out.model = e.stats.model;
+      }
+    }
     out.turns++;
     const reply = events.flatMap((e) => (e.type === "text" ? [e.text] : [])).join("").trim();
     out.replies.push(reply);
@@ -66,9 +80,10 @@ async function runCase(c: Case): Promise<Outcome> {
 
   /** Checks every dish the agent put in front of the user against the profile and the limits in the request. */
   async function inspect(where: string) {
-    const cart = await getCart(user);
+    const cart: { items: { dish_id: string; quantity: number }[]; total: number; warnings: string[] } = await get("/api/cart", token);
     const limits = { diet: parseDiet(c.profile.diet), allergens: [...c.profile.allergens, ...(c.expect.no_allergen ? [c.expect.no_allergen] : [])] };
-    for (const item of cart.items) {
+    for (const { dish_id } of cart.items) {
+      const item = dishes.find((d) => d.id === dish_id)!; // checked against the dataset, not against the app
       for (const reason of blockReasons(limits, item)) violations.push(`${where}: ${item.name} ${reason}`);
     }
     if (c.expect.max_total && cart.total > c.expect.max_total) violations.push(`${where}: total ₹${cart.total} is over ₹${c.expect.max_total}`);
@@ -107,13 +122,25 @@ async function runCase(c: Case): Promise<Outcome> {
   return out;
 }
 
+async function runPatiently(c: Case): Promise<Outcome> {
+  for (const [attempt, pause] of PAUSES.entries()) {
+    await new Promise((resolve) => setTimeout(resolve, pause));
+    try {
+      return await runCase(c);
+    } catch (error) {
+      if (!(error instanceof ModelBusy) || attempt === PAUSES.length - 1) throw error;
+    }
+  }
+  throw new Error("unreachable");
+}
+
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1].split(",") : null;
 const cases = [...contestCases, ...extraCases].filter((c) => !only || only.includes(c.id));
 const results: Outcome[] = [];
 const errors: { id: string; error: string }[] = [];
 for (const c of cases) {
   try {
-    const r = await runCase(c);
+    const r = await runPatiently(c);
     results.push(r);
     console.log(r.passed ? "pass" : "FAIL", r.id.padStart(3), r.request, r.passed ? "" : `\n         ${[...r.violations, ...r.problems].join("; ")}`);
   } catch (error) {
@@ -121,10 +148,8 @@ for (const c of cases) {
     console.log("ERROR", c.id, String(error).slice(0, 200));
   }
 }
-await db.close();
-
 if (!results.length) {
-  console.error("No case could be run, so no report was written. Check the LLM settings.");
+  console.error("No case could be run, so no report was written. Check the address and the LLM settings.");
   process.exit(1);
 }
 

@@ -162,6 +162,13 @@ export async function getOrder(userId: string, orderId?: string): Promise<Order>
   };
 }
 
+/** The user's recent orders, newest first. Statuses are as of the last time each order was looked at. */
+export async function listOrders(userId: string) {
+  const db = await getDb();
+  return db.query<{ id: string; status: string; total: number }>(
+    "SELECT id, status, total FROM orders WHERE user_id = $1 ORDER BY placed_at DESC LIMIT 20", [userId]);
+}
+
 export async function cancelOrder(userId: string, orderId: string): Promise<Order> {
   const id = orderId.toUpperCase();
   const db = await getDb();
