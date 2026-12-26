@@ -2,8 +2,8 @@
 
 Order food by chatting, in the browser or from any AI assistant that speaks MCP. Built for India AI Open, Round 2 (AI Engineer, Build).
 
-- **Live app:** _added after deployment_
-- **MCP endpoint:** `<live app>/mcp`
+- **Live app:** https://twiggy-genie-kohl-theta.vercel.app
+- **MCP endpoint:** `https://twiggy-genie-kohl-theta.vercel.app/mcp`
 - **Design and trade-offs:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 Three pieces run in one Next.js app on Postgres:
@@ -15,7 +15,7 @@ Three pieces run in one Next.js app on Postgres:
 ## Get a test token
 
 ```bash
-curl -X POST <live app>/api/eval/token \
+curl -X POST https://twiggy-genie-kohl-theta.vercel.app/api/eval/token \
   -H 'content-type: application/json' \
   -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
 # {"token": "twg_..."}
@@ -38,7 +38,7 @@ These are public demo accounts. The password for all three is `twiggy-demo-1`.
 **Cursor**, in `~/.cursor/mcp.json`:
 
 ```json
-{ "mcpServers": { "twiggy": { "url": "<live app>/mcp", "headers": { "Authorization": "Bearer twg_..." } } } }
+{ "mcpServers": { "twiggy": { "url": "https://twiggy-genie-kohl-theta.vercel.app/mcp", "headers": { "Authorization": "Bearer twg_..." } } } }
 ```
 
 **Claude Desktop**, in `claude_desktop_config.json`, through the `mcp-remote` bridge:
@@ -48,7 +48,7 @@ These are public demo accounts. The password for all three is `twiggy-demo-1`.
   "mcpServers": {
     "twiggy": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "<live app>/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
+      "args": ["-y", "mcp-remote", "https://twiggy-genie-kohl-theta.vercel.app/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
       "env": { "TWIGGY_AUTH": "Bearer twg_..." }
     }
   }
@@ -57,7 +57,7 @@ These are public demo accounts. The password for all three is `twiggy-demo-1`.
 
 **MCP Inspector**: run `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter the URL and the bearer token.
 
-**Quick check** with the official MCP client: `npm run mcp:smoke -- <live app>`
+**Quick check** with the official MCP client: `npm run mcp:smoke -- https://twiggy-genie-kohl-theta.vercel.app`
 
 ## Tools
 
@@ -91,7 +91,7 @@ Run `npm run db:setup` while the dev server is stopped, since the embedded datab
 ```bash
 npm test                              # unit, commerce, agent and MCP tests
 npm run typecheck
-npm run evals -- <live app>            # evals against a running app, http://localhost:3000 by default
+npm run evals -- https://twiggy-genie-kohl-theta.vercel.app            # evals against a running app, http://localhost:3000 by default
 ```
 
 ## Deploy to Vercel
