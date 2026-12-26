@@ -1,7 +1,7 @@
 import { getDb, type Queryable } from "./db";
 import { AppError } from "./errors";
 import { distanceKm, travelMinutes } from "./geo";
-import { blockReasons, type FoodProfile } from "./rules";
+import { blockReasons, parseAllergens, type FoodProfile } from "./rules";
 import type { User } from "./auth";
 
 export interface Dish {
@@ -57,10 +57,21 @@ export interface SearchFilters {
 const FILLER = new Set(["a", "an", "the", "some", "something", "with", "for", "and", "or", "of", "me", "food", "dish", "dishes",
   "meal", "lunch", "dinner", "breakfast", "snack", "order", "restaurant", "near", "please"]);
 
-function searchWords(query = ""): string[] {
-  return query.toLowerCase().split(/[^\p{L}\p{N}]+/u)
+/** Splits a query into words to look for and allergens to avoid: "gluten free" is a limit, not a dish name. */
+function readQuery(query = ""): { words: string[]; avoid: string[] } {
+  const avoid: string[] = [];
+  const rest = query.toLowerCase().replace(/\b(\w+)[\s-]free\b/g, (phrase, word) => {
+    try {
+      avoid.push(...parseAllergens([word]));
+      return " ";
+    } catch {
+      return phrase; // Not an allergen we have labels for, so it stays a search word and finds nothing.
+    }
+  });
+  const words = rest.split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w && !FILLER.has(w))
     .map((w) => (w.length > 3 ? w.replace(/s$/, "") : w));
+  return { words, avoid };
 }
 
 /**
@@ -80,9 +91,9 @@ export async function searchRestaurants(user: User, f: SearchFilters) {
        AND ($6::int IS NULL OR d.spice_level <= $6)`,
     [user.city, f.cuisine ?? null, f.max_price ?? null, f.min_rating ?? null, f.min_spice ?? null, f.max_spice ?? null],
   );
-  const words = searchWords(f.query);
+  const { words, avoid } = readQuery(f.query);
   // A request can be stricter than the profile, never looser.
-  const limits: FoodProfile = { diet: user.diet, allergens: [...user.allergens, ...(f.exclude_allergens ?? [])] };
+  const limits: FoodProfile = { diet: user.diet, allergens: [...user.allergens, ...(f.exclude_allergens ?? []), ...avoid] };
 
   const hidden: Record<string, number> = {};
   const closed = new Set<string>();
@@ -94,7 +105,8 @@ export async function searchRestaurants(user: User, f: SearchFilters) {
     const dish: Dish = { id: row.id, restaurant_id: row.restaurant_id, name: row.name, veg_type: row.veg_type,
       jain_friendly: row.jain_friendly, spice_level: row.spice_level, allergens: row.allergens, price: row.price,
       prep_minutes: row.prep_minutes, rating: row.rating };
-    const text = `${dish.name} ${restaurant.name} ${restaurant.cuisine}`.toLowerCase();
+    const labels = `${dish.veg_type === "veg" ? "vegetarian" : ""} ${dish.jain_friendly ? "jain" : ""}`;
+    const text = `${dish.name} ${restaurant.name} ${restaurant.cuisine} ${labels}`.toLowerCase();
     if (!words.every((w) => text.includes(w))) continue;
     if (f.veg_only && dish.veg_type !== "veg") continue;
     const km = distanceKm(user, restaurant);

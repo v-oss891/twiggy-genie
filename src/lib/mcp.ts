@@ -52,6 +52,13 @@ const dishView = (d: any) => ({
   dish_id: d.id, name: safeLabel(d.name), price: d.price, veg_type: d.veg_type, jain_friendly: d.jain_friendly,
   spice_level: d.spice_level, allergens: d.allergens, rating: Math.round(d.rating * 10) / 10, eta_minutes: d.eta_minutes,
 });
+/** Tells the agent why a search was empty, so it does not have to guess with more searches. */
+function emptyNote(found: { hidden_by_profile: Record<string, number>; closed: string[] }, city: string): string {
+  if (Object.keys(found.hidden_by_profile).length) return "Matching dishes exist, but the user's diet or allergies rule them all out. See hidden_by_profile.";
+  if (found.closed.length) return "Only closed restaurants match.";
+  return `No restaurant in ${city} has a dish that fits this search. Try fewer filters once, or offer something else.`;
+}
+
 export const cartView = (c: Cart) => ({
   restaurant_id: c.restaurant?.id ?? null,
   restaurant_name: c.restaurant ? safeLabel(c.restaurant.name) : null,
@@ -113,10 +120,12 @@ export function buildMcpServer(userId: string): McpServer {
       total_matching_dishes: z.number().int(),
       hidden_by_profile: z.record(z.string(), z.number()).describe("How many matching dishes were left out, by reason"),
       closed_restaurants: z.array(z.string()).describe("Matching restaurants that are closed"),
+      note: z.string().optional().describe("Why nothing was found"),
     },
     annotations: readOnly,
   }, (args) => run(async () => {
-    const found = await searchRestaurants(await getUser(userId), { ...args, exclude_allergens: parseAllergens(args.exclude_allergens ?? []) });
+    const user = await getUser(userId);
+    const found = await searchRestaurants(user, { ...args, exclude_allergens: parseAllergens(args.exclude_allergens ?? []) });
     return ok({
       restaurants: found.results.map(({ restaurant: r, km, dishes }) => ({
         restaurant_id: r.id, name: safeLabel(r.name), cuisine: r.cuisine, rating: Math.round(r.rating * 10) / 10, is_open: r.is_open,
@@ -125,6 +134,7 @@ export function buildMcpServer(userId: string): McpServer {
       total_matching_dishes: found.total_matching_dishes,
       hidden_by_profile: found.hidden_by_profile,
       closed_restaurants: found.closed,
+      ...(!found.total_matching_dishes && { note: emptyNote(found, user.city) }),
     });
   }));
 

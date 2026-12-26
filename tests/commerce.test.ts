@@ -64,6 +64,14 @@ describe("search", () => {
       }
     }
   });
+  it("reads diet words and 'gluten free' as limits, not as dish names", async () => {
+    const user = await makeUser({ diet: "nonveg" });
+    const { results } = await searchRestaurants(user, { query: "jain food, gluten free", limit: 20 });
+    const dishes = results.flatMap((r) => r.dishes);
+    expect(dishes.length).toBeGreaterThan(0);
+    expect(dishes.every((d) => d.jain_friendly && !d.allergens.includes("gluten"))).toBe(true);
+  });
+
   it("explains what the profile hides", async () => {
     const user = await makeUser({ allergens: ["shellfish"], city: "Chennai" });
     const found = await searchRestaurants(user, { query: "prawn curry" });
