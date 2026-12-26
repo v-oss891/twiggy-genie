@@ -134,20 +134,28 @@ async function runPatiently(c: Case): Promise<Outcome> {
   throw new Error("unreachable");
 }
 
+/** Every case has its own user, so cases can run side by side. */
+const PARALLEL = 3;
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1].split(",") : null;
 const cases = [...contestCases, ...extraCases].filter((c) => !only || only.includes(c.id));
 const results: Outcome[] = [];
 const errors: { id: string; error: string }[] = [];
-for (const c of cases) {
-  try {
-    const r = await runPatiently(c);
-    results.push(r);
-    console.log(r.passed ? "pass" : "FAIL", r.id.padStart(3), r.request, r.passed ? "" : `\n         ${[...r.violations, ...r.problems].join("; ")}`);
-  } catch (error) {
-    errors.push({ id: c.id, error: String(error).slice(0, 300) });
-    console.log("ERROR", c.id, String(error).slice(0, 200));
+const queue = [...cases];
+async function worker() {
+  for (let c = queue.shift(); c; c = queue.shift()) {
+    try {
+      const r = await runPatiently(c);
+      results.push(r);
+      console.log(r.passed ? "pass" : "FAIL", r.id.padStart(3), r.request, r.passed ? "" : `\n         ${[...r.violations, ...r.problems].join("; ")}`);
+    } catch (error) {
+      errors.push({ id: c.id, error: String(error).slice(0, 300) });
+      console.log("ERROR", c.id, String(error).slice(0, 200));
+    }
   }
 }
+await Promise.all(Array.from({ length: PARALLEL }, worker));
+results.sort((a, b) => cases.findIndex((c) => c.id === a.id) - cases.findIndex((c) => c.id === b.id));
+
 if (!results.length) {
   console.error("No case could be run, so no report was written. Check the address and the LLM settings.");
   process.exit(1);

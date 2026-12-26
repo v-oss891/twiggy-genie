@@ -44,6 +44,18 @@ export class LlmUnavailable extends Error {}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A busy model often accepts the request and then stays silent, so the next one gets its turn after this long. */
+const firstByteMs = () => Number(process.env.LLM_FIRST_BYTE_MS ?? 10_000);
+const STREAM_MS = 60_000;
+/** A model that just failed goes to the back of the queue for this long. */
+const COOLDOWN_MS = 60_000;
+const failedAt = new Map<string, number>();
+
+function healthyFirst(list: Target[]): Target[] {
+  const cooling = (t: Target) => Date.now() - (failedAt.get(t.model) ?? 0) < COOLDOWN_MS;
+  return [...list.filter((t) => !cooling(t)), ...list.filter(cooling)];
+}
+
 /** Tries each model in turn, then waits and tries them all again. */
 export async function complete(messages: ChatMessage[], tools: ToolSpec[], onText: (text: string) => void): Promise<Completion> {
   const list = targets();
@@ -54,19 +66,22 @@ export async function complete(messages: ChatMessage[], tools: ToolSpec[], onTex
   for (const wait of waits) {
     if (wait) await sleep(wait);
     waitedMs += wait;
-    for (const target of list) {
+    for (const target of healthyFirst(list)) {
       const response = await request(target, messages, tools).catch((error) => String(error));
       if (typeof response !== "string" && response.ok) return { ...(await readStream(response, target.model, onText)), waitedMs };
       lastError = typeof response === "string" ? response : `${response.status} ${(await response.text()).slice(0, 300)}`;
+      failedAt.set(target.model, Date.now());
       console.warn(`Model ${target.model} failed: ${lastError}`);
     }
   }
   throw new LlmUnavailable(lastError);
 }
 
-function request(target: Target, messages: ChatMessage[], tools: ToolSpec[]) {
+async function request(target: Target, messages: ChatMessage[], tools: ToolSpec[]) {
+  const abort = new AbortController();
+  let timer = setTimeout(() => abort.abort(new Error("no answer in time")), firstByteMs());
   const isGemini = target.baseUrl.includes("googleapis.com");
-  return fetch(`${target.baseUrl}/chat/completions`, {
+  const response = await fetch(`${target.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${target.apiKey}` },
     body: JSON.stringify({
@@ -77,8 +92,11 @@ function request(target: Target, messages: ChatMessage[], tools: ToolSpec[]) {
       stream_options: { include_usage: true },
       ...(isGemini && { reasoning_effort: "low" }),
     }),
-    signal: AbortSignal.timeout(60_000),
-  });
+    signal: abort.signal,
+  }).finally(() => clearTimeout(timer));
+  timer = setTimeout(() => abort.abort(new Error("the answer took too long")), STREAM_MS);
+  timer.unref();
+  return response;
 }
 
 /**
