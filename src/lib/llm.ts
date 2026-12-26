@@ -60,7 +60,7 @@ function healthyFirst(list: Target[]): Target[] {
 export async function complete(messages: ChatMessage[], tools: ToolSpec[], onText: (text: string) => void): Promise<Completion> {
   const list = targets();
   if (!list.length) throw new LlmUnavailable("No model is configured. Set LLM_BASE_URL, LLM_API_KEY and LLM_MODELS.");
-  const waits = (process.env.LLM_RETRY_WAITS ?? "0,3000").split(",").map(Number);
+  const waits = (process.env.LLM_RETRY_WAITS ?? "0,4000,20000").split(",").map(Number);
   let lastError = "";
   let waitedMs = 0;
   for (const wait of waits) {

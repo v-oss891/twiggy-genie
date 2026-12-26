@@ -110,7 +110,7 @@ npm run evals -- https://twiggy-genie-kohl-theta.vercel.app            # evals a
 | M3 MCP server | Done |
 | M4 Genie agent | Done |
 | M5 Guardrails in code | Done |
-| M6 Evals | Script done, results below |
+| M6 Evals | Done, results below |
 | G1 Streaming and tool trace | Done |
 | G2 Preference memory | Done ("my usual") |
 | G3 Live order tracking in the chat | Done, with server-sent events |
@@ -123,10 +123,27 @@ Known limits: no OAuth, so assistants that only accept OAuth connectors cannot c
 
 ## Evals
 
-`evals/run.ts` runs the 40 contest intents and 4 of our own multi-turn cases against a running app, with the real model and tools. Grading is plain code that reads the cart, the orders and the tool calls.
+`evals/run.ts` runs the 40 contest intents and 5 of our own cases against a running app, with the real model and tools. Grading is plain code that reads the cart, the orders and the tool calls. Some contest intents ask for biryani in Pune or Delhi, where the dataset has none. There Genie should say so and offer another dish, and the script then answers "ok, go with that instead".
 
 <!-- evals:start -->
-Not run yet.
+Run on 2026-12-26 with gemini-3.5-flash-lite, gemini-3.1-flash-lite.
+
+| Metric | Result |
+| --- | --- |
+| Task success | 42 of 45 (93%) |
+| Constraint violations | 0 |
+| Average tool calls per task | 3.2 |
+| Latency per turn, median | 2.4 s |
+| Latency per turn, slowest | 23.2 s |
+| Average tokens per task | 14330 in, 145 out |
+| Average cost per task | $0.00466 at $0.3 in and $2.5 out per million tokens |
+| Not run because of model errors | 0 |
+
+Failures:
+
+- 20, "a dessert under 150": no preview was shown
+- 30, "jain food, gluten free": no preview was shown
+- 34, "a dessert under 150": no preview was shown
 <!-- evals:end -->
 
 ## AI usage log

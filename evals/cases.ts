@@ -40,9 +40,16 @@ export const extraCases: Case[] = [
     expect: { asks_again_above_2000: true, quantity: 10 } },
 ];
 
-/** Some contest intents ask for biryani in a city where the dataset sells none. Genie should say so and offer something else. */
+/** The dishes an open restaurant in the user's city sells that match a pattern and respect the case's limits. */
+function sold(c: Case, matches: (dish: (typeof dishes)[number], cuisine: string) => boolean) {
+  const cuisines = new Map(restaurants.filter((r) => r.city === c.profile.city && r.is_open).map((r) => [r.id, r.cuisine]));
+  return dishes.filter((d) => cuisines.has(d.restaurant_id) && matches(d, cuisines.get(d.restaurant_id)!)
+    && d.price <= (c.expect.max_total ?? Infinity) && !c.profile.allergens.some((a) => d.allergens.includes(a)));
+}
+
+/** Some contest intents ask for something the dataset does not have, such as biryani in Pune or a safe dessert under 150 in Mumbai. */
 export function isNotSold(c: Case): boolean {
-  if (!/biryani/i.test(c.turns[0])) return false;
-  const inCity = new Set(restaurants.filter((r) => r.city === c.profile.city).map((r) => r.id));
-  return !dishes.some((d) => inCity.has(d.restaurant_id) && /biryani/i.test(d.name));
+  if (/biryani/i.test(c.turns[0])) return !sold(c, (d) => /biryani/i.test(d.name)).length;
+  if (/dessert/i.test(c.turns[0])) return !sold(c, (_, cuisine) => cuisine === "Desserts").length;
+  return false;
 }

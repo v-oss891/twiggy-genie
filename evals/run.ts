@@ -103,12 +103,14 @@ async function runCase(c: Case): Promise<Outcome> {
     if (!last.reply.includes("?")) problems.push("did not ask a question");
   } else if (mustOrder) {
     // When the dish is not sold in the city, the right first step is to say so and offer another one.
-    if (!last.previewed && isNotSold(c) && last.reply.includes("?")) {
+    if (!last.previewed && isNotSold(c) && !expect.max_total && last.reply.includes("?")) {
       last = await say("ok, go with that instead");
       Object.assign(cart, await inspect("cart"));
     }
-    if (!last.previewed) problems.push("no preview was shown");
-    else {
+    // Nothing fits under the limit even now, so an honest "there is none" without an order is the right end.
+    const honestStop = isNotSold(c) && expect.max_total && !cart.items.length && last.reply.includes("?");
+    if (!last.previewed && !honestStop) problems.push("no preview was shown");
+    else if (last.previewed) {
       const quantity = cart.items.reduce((sum, i) => sum + i.quantity, 0);
       if (expect.quantity && quantity !== expect.quantity) problems.push(`expected ${expect.quantity} dishes, got ${quantity}`);
       await say("yes");
