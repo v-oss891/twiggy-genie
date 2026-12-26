@@ -146,6 +146,15 @@ Failures:
 - 34, "a dessert under 150": no preview was shown
 <!-- evals:end -->
 
+What we changed after that run:
+
+- **30:** Genie put "jain" and extra filters into the search, got nothing and gave up. It now has to repeat an empty search without words or cuisine before it says that nothing is available.
+- **20 and 34:** Genie was right and the script was wrong. Mumbai and Hyderabad have no nut-free dessert under ₹150 in the dataset, so the script now accepts an honest "there is none" there.
+
+All three pass when run again on their own. The full set has not been run again since, so the table shows the first result.
+
+The live app uses Gemini's free tier, which allows 15 requests a minute for each fast model. When several people chat at once, Genie waits up to 24 seconds between retries and then says that the model is busy. The MCP server does not use a model and has no such limit.
+
 ## AI usage log
 
 | Where | How AI was used |

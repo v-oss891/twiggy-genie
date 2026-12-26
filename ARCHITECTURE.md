@@ -83,3 +83,4 @@ Genie acts when the message gives it something to search for: a dish, a cuisine,
 - **Bearer tokens, not OAuth.** This meets the brief and works in Cursor, Inspector and Claude Desktop through `mcp-remote`. OAuth would be the next step.
 - **The consent check is a word list.** It is easy to test and cannot be talked round. An unusual yes costs one more question.
 - **`/api/eval/token` is open to everyone,** because the contest needs it. It can only create new users, never reach existing ones.
+- **Small models first.** The larger Gemini models were often overloaded and took 10 seconds or more to fail, so the two fast ones go first and the larger ones are the fallback. A model that stays silent for 10 seconds loses its turn and goes to the back of the queue for a minute. Safety does not depend on this choice, because the rules are in code.
