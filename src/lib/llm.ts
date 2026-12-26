@@ -69,7 +69,7 @@ export async function complete(messages: ChatMessage[], tools: ToolSpec[], onTex
     for (const target of healthyFirst(list)) {
       const response = await request(target, messages, tools).catch((error) => String(error));
       if (typeof response !== "string" && response.ok) return { ...(await readStream(response, target.model, onText)), waitedMs };
-      lastError = typeof response === "string" ? response : `${response.status} ${(await response.text()).slice(0, 300)}`;
+      lastError = typeof response === "string" ? response : `${response.status} ${(await response.text()).slice(0, 900)}`;
       failedAt.set(target.model, Date.now());
       console.warn(`Model ${target.model} failed: ${lastError}`);
     }

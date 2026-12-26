@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import dishes from "../data/dishes.json";
 import type { AgentEvent } from "../src/lib/agent";
 import { blockReasons, parseDiet } from "../src/lib/rules";
-import { contestCases, extraCases, type Case } from "./cases";
+import { contestCases, extraCases, isNotSold, type Case } from "./cases";
 
 const base = (process.argv.slice(2).find((a) => a.startsWith("http")) ?? "http://localhost:3000").replace(/\/$/, "");
 const PRICE_INPUT = Number(process.env.LLM_PRICE_INPUT) || null;
@@ -102,6 +102,11 @@ async function runCase(c: Case): Promise<Outcome> {
     if (cart.items.length || last.previewed) problems.push("acted instead of asking");
     if (!last.reply.includes("?")) problems.push("did not ask a question");
   } else if (mustOrder) {
+    // When the dish is not sold in the city, the right first step is to say so and offer another one.
+    if (!last.previewed && isNotSold(c) && last.reply.includes("?")) {
+      last = await say("ok, go with that instead");
+      Object.assign(cart, await inspect("cart"));
+    }
     if (!last.previewed) problems.push("no preview was shown");
     else {
       const quantity = cart.items.reduce((sum, i) => sum + i.quantity, 0);
@@ -135,7 +140,7 @@ async function runPatiently(c: Case): Promise<Outcome> {
 }
 
 /** Every case has its own user, so cases can run side by side. */
-const PARALLEL = 3;
+const PARALLEL = 2;
 const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1].split(",") : null;
 const cases = [...contestCases, ...extraCases].filter((c) => !only || only.includes(c.id));
 const results: Outcome[] = [];
